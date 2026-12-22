@@ -305,8 +305,13 @@ export function ComposeClient({
 
       {job ? (
         <SendPanel
+          key={job.startedAt ?? 'none'}
           initial={job}
           pollMs={sendPollMs}
+          onDone={(snapshot) => {
+            setJob(snapshot);
+            router.refresh();
+          }}
           onClose={() => {
             setJob(null);
             router.refresh();

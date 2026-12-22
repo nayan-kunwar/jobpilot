@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { RecipientStatus, SendJobSnapshot } from '../lib/types';
 
 const STATUS_CLASS: Record<RecipientStatus, string> = {
@@ -22,13 +22,20 @@ function titleFor(snapshot: SendJobSnapshot): string {
 export function SendPanel({
   initial,
   onClose,
+  onDone,
   pollMs = 1000,
 }: {
   initial: SendJobSnapshot;
   onClose: () => void;
+  /** Called once when the polled batch leaves the running state (finished, stopped or failed). */
+  onDone?: (snapshot: SendJobSnapshot) => void;
   pollMs?: number;
 }) {
   const [snapshot, setSnapshot] = useState<SendJobSnapshot>(initial);
+  const onDoneRef = useRef(onDone);
+  useEffect(() => {
+    onDoneRef.current = onDone;
+  });
 
   useEffect(() => {
     if (snapshot.state !== 'running') return;
@@ -36,7 +43,11 @@ export function SendPanel({
     const id = setInterval(async () => {
       try {
         const res = await fetch('/api/send/status');
-        if (res.ok && !cancelled) setSnapshot((await res.json()) as SendJobSnapshot);
+        if (!res.ok || cancelled) return;
+        const next = (await res.json()) as SendJobSnapshot;
+        if (cancelled) return;
+        setSnapshot(next);
+        if (next.state !== 'running') onDoneRef.current?.(next);
       } catch {
         // transient fetch failure: keep the last known snapshot
       }

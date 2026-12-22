@@ -55,4 +55,18 @@ describe('SendPanel', () => {
     await user.click(screen.getByRole('button', { name: 'Close' }));
     expect(onClose).toHaveBeenCalledTimes(1);
   });
+
+  it('notifies onDone once when the polled batch finishes', async () => {
+    const onDone = vi.fn();
+    let calls = 0;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => jsonResponse(calls++ === 0 ? snapshot() : doneSnapshot())),
+    );
+    render(<SendPanel initial={snapshot()} onClose={() => undefined} onDone={onDone} pollMs={20} />);
+
+    expect(await screen.findByText('Send complete')).toBeInTheDocument();
+    expect(onDone).toHaveBeenCalledTimes(1);
+    expect(onDone.mock.calls[0][0]).toMatchObject({ state: 'finished', sent: 2 });
+  });
 });

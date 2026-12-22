@@ -46,7 +46,7 @@ export function idleSnapshot(): SendJobSnapshot {
   });
 }
 
-export function doneSnapshot(): SendJobSnapshot {
+export function doneSnapshot(overrides: Partial<SendJobSnapshot> = {}): SendJobSnapshot {
   return snapshot({
     state: 'finished',
     phase: 'done',
@@ -62,5 +62,6 @@ export function doneSnapshot(): SendJobSnapshot {
       { at: '2026-01-01T00:00:04.000Z', kind: 'sent', to: 'b@y.com', text: 'Sent b@y.com (mid-2)' },
       { at: '2026-01-01T00:00:05.000Z', kind: 'done', text: 'Done: 2 sent, 0 failed.' },
     ],
+    ...overrides,
   });
 }

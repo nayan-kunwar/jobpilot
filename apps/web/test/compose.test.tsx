@@ -1,8 +1,7 @@
-import { render, screen } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ComposeClient } from '../components/ComposeClient';
-import type { SendJobSnapshot } from '../lib/types';
 import { doneSnapshot, idleSnapshot, jsonResponse, snapshot } from './fixtures';
 
 vi.mock('next/navigation', () => ({
@@ -86,14 +85,16 @@ describe('ComposeClient', () => {
 
   it('starts the batch after confirming and follows it to completion', async () => {
     const user = userEvent.setup();
-    const statuses: SendJobSnapshot[] = [idleSnapshot(), snapshot(), snapshot(), doneSnapshot()];
-    let statusCalls = 0;
+    let started = false;
+    let finished = false;
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
       if (url.includes('/api/send/status')) {
-        return jsonResponse(statuses[Math.min(statusCalls++, statuses.length - 1)]);
+        if (finished) return jsonResponse(doneSnapshot());
+        return jsonResponse(started ? snapshot() : idleSnapshot());
       }
       if (url.includes('/api/send') && (init?.method ?? 'POST') === 'POST') {
+        started = true;
         return jsonResponse({ ok: true, total: 2 });
       }
       throw new Error(`unexpected fetch: ${url}`);
@@ -104,10 +105,16 @@ describe('ComposeClient', () => {
     await user.click(screen.getByRole('button', { name: 'Send now' }));
     await user.click(screen.getByRole('button', { name: 'Send 2 now' }));
 
-    expect(await screen.findByText('Sending…')).toBeInTheDocument();
+    // Running: Send now is disabled and the panel shows live progress.
+    expect(await screen.findByRole('button', { name: 'Sending…' })).toBeDisabled();
+    expect(screen.getByTestId('send-panel')).toHaveTextContent('Sending to b@y.com');
+
+    finished = true;
     expect(await screen.findByText('Send complete')).toBeInTheDocument();
     expect(screen.getByText(/2 sent · 0 failed/)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Close' })).toBeInTheDocument();
+    // Finishing the batch must re-enable Send now without pressing Close.
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Send now' })).toBeEnabled());
 
     const posted = fetchMock.mock.calls.some(
       ([url, init]) =>
@@ -136,5 +143,47 @@ describe('ComposeClient', () => {
 
     expect(await screen.findByText(/npm run auth/)).toBeInTheDocument();
     expect(screen.queryByTestId('send-panel')).not.toBeInTheDocument();
+  });
+
+  it('runs a second batch from the still-open finished panel with fresh progress', async () => {
+    const user = userEvent.setup();
+    const firstRun = snapshot({ startedAt: '2026-01-01T00:00:00.000Z' });
+    const firstDone = doneSnapshot();
+    const secondRun = snapshot({ startedAt: '2026-01-01T00:10:00.000Z' });
+    const secondDone = doneSnapshot({
+      startedAt: '2026-01-01T00:10:00.000Z',
+      finishedAt: '2026-01-01T00:10:05.000Z',
+    });
+    const statuses = [idleSnapshot(), firstRun, firstDone, secondRun, secondDone];
+    let statusCalls = 0;
+    let posts = 0;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url.includes('/api/send/status')) {
+          return jsonResponse(statuses[Math.min(statusCalls++, statuses.length - 1)]);
+        }
+        if (url.includes('/api/send') && (init?.method ?? 'POST') === 'POST') {
+          posts += 1;
+          return jsonResponse({ ok: true, total: 2 });
+        }
+        throw new Error(`unexpected fetch: ${url}`);
+      }),
+    );
+    render(<ComposeClient {...baseProps} />);
+
+    await user.click(screen.getByRole('button', { name: 'Send now' }));
+    await user.click(screen.getByRole('button', { name: 'Send 2 now' }));
+    expect(await screen.findByText('Send complete')).toBeInTheDocument();
+    expect(screen.getByText('Finished at 00:00:05 UTC')).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Send now' })).toBeEnabled());
+
+    // Second batch without closing the finished panel: the panel must remount and follow it.
+    await user.click(screen.getByRole('button', { name: 'Send now' }));
+    await user.click(screen.getByRole('button', { name: 'Send 2 now' }));
+    expect(await screen.findByText('Finished at 00:10:05 UTC')).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Send now' })).toBeEnabled());
+    expect(posts).toBe(2);
   });
 });
